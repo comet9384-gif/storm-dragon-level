@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Сердце грозы</title>
+<style>
+:root{--ink:#e8ecff;--dim:#9aa6e8;--crystal:#7ef0ff;--gold:#ffd76a;--danger:#ff6b86;--panel:rgba(8,11,38,.72)}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;background:#0b1030;color:var(--ink);font-family:Georgia,'Times New Roman',serif;user-select:none;-webkit-user-select:none}
+#game{position:fixed;inset:0;display:block;touch-action:none}
+#hud{position:fixed;top:0;left:0;right:0;padding:10px 14px 26px;pointer-events:none;font-family:Verdana,Geneva,sans-serif;font-size:13px;text-shadow:0 1px 3px #000}
+.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+#hp{letter-spacing:2px;color:var(--danger);font-size:15px}
+#phase{color:var(--dim);font-style:italic;font-family:Georgia,serif;font-size:14px}
+#score{margin-left:auto;color:var(--gold)}
+#bar{position:absolute;left:14px;right:14px;bottom:8px;height:4px;background:rgba(255,255,255,.14);border-radius:2px;overflow:hidden}
+#barFill{height:100%;width:0;background:linear-gradient(90deg,#7ef0ff,#ffd76a);transition:width .2s linear}
+#banner{position:fixed;top:22%;left:0;right:0;text-align:center;font-size:clamp(20px,5vw,34px);font-style:italic;color:#cfd8ff;text-shadow:0 0 18px rgba(126,240,255,.7),0 2px 6px #000;opacity:0;pointer-events:none;transition:opacity .5s}
+#ov{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,rgba(11,16,48,.55),rgba(4,6,22,.92));padding:24px;text-align:center}
+#ov.hidden{display:none}
+.card{max-width:520px;background:var(--panel);border:1px solid rgba(207,216,255,.25);border-radius:14px;padding:28px 24px;backdrop-filter:blur(6px)}
+h1{font-size:clamp(30px,8vw,52px);font-weight:400;letter-spacing:.02em;background:linear-gradient(180deg,#fff,#8fb2ff);-webkit-background-clip:text;background-clip:text;color:transparent;text-shadow:0 0 40px rgba(126,240,255,.35)}
+.sub{margin-top:12px;color:var(--dim);font-size:16px;line-height:1.5}
+.ctl{margin-top:14px;font-family:Verdana,sans-serif;font-size:12px;color:#7d89c9;line-height:1.6}
+.stats{margin-top:16px;font-family:Verdana,sans-serif;font-size:14px;color:var(--gold)}
+button{margin-top:20px;font-family:Georgia,serif;font-size:20px;color:#0b1030;background:linear-gradient(180deg,#aee9ff,#6fb6ff);border:0;border-radius:999px;padding:13px 40px;cursor:pointer;box-shadow:0 6px 24px rgba(111,182,255,.4)}
+button:active{transform:translateY(2px)}
+button:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+  <div class="row">
+    <span id="hp">♥♥♥</span>
+    <span id="phase">Край бури</span>
+    <span id="crys">◆ 0</span>
+    <span id="score">0</span>
+  </div>
+  <div id="bar"><div id="barFill"></div></div>
+</div>
+<div id="banner"></div>
+<div id="ov">
+  <div class="card">
+    <h1>Сердце грозы</h1>
+    <p class="sub">Дракон и ты летите навстречу буре. Собирайте кристаллы, уходите от молний, держитесь в коридорах ветра — и прорвитесь к свету.</p>
+    <p class="ctl">Касание или пробел — взмах крыла<br>Удерживай — планер<br>Облака и скалы ранят, три удара — и буря побеждает</p>
+    <div class="stats" id="stats"></div>
+    <button id="go">Взлететь</button>
+  </div>
+</div>
+<script>
+(function(){
+'use strict';
+var cv=document.getElementById('game'),ctx=cv.getContext('2d');
+var W=0,H=0,DPR=1;
+function resize(){DPR=Math.min(window.devicePixelRatio||1,2);W=window.innerWidth;H=window.innerHeight;cv.width=Math.round(W*DPR);cv.height=Math.round(H*DPR);cv.style.width=W+'px';cv.style.height=H+'px';ctx.setTransform(DPR,0,0,DPR,0,0);}
+window.addEventListener('resize',resize);resize();
+
+var TOTAL=10000;
+var PH=[
+ {end:1200,name:'Край бури',top:[26,34,96],bot:[51,64,143],speed:150},
+ {end:3500,name:'Стена дождя',top:[19,26,77],bot:[38,47,110],speed:190},
+ {end:6500,name:'Коридор молний',top:[13,18,64],bot:[27,34,88],speed:230},
+ {end:8500,name:'Ядро бури',top:[7,10,38],bot:[20,26,69],speed:255},
+ {end:TOTAL,name:'Выход из туч',top:[59,74,156],bot:[240,178,90],speed:290}
+];
+function phaseOf(d){for(var i=0;i<PH.length;i++)if(d<PH[i].end)return i;return PH.length-1;}
+function phaseStart(i){return i===0?0:PH[i-1].end;}
+function lerp(a,b,t){return a+(b-a)*t;}
+function mixColor(a,b,t){return 'rgb('+Math.round(lerp(a[0],b[0],t))+','+Math.round(lerp(a[1],b[1],t))+','+Math.round(lerp(a[2],b[2],t))+')';}
+
+var P={x:140,y:0,vy:0,hp:3,inv:0,glide:false};
+var mode='menu',dist=0,crystals=0,score=0,mult=1,noHit=0,time=0,shake=0,flash=0;
+var ents=[],bolts=[],rocks=[],parts=[],rain=[],streaks=[];
+var spawnX=0,phase=0,prevPhase=0,bannerT=0,gust=0,gustT=0,gustCd=6,gustDir=1,grandDone=false,holding=false;
+var best=0;try{best=parseInt(localStorage.getItem('serdcegrozy_best')||'0',10)||0;}catch(e){}
+
+var ov=document.getElementById('ov'),statsEl=document.getElementById('stats'),goBtn=document.getElementById('go');
+var hpEl=document.getElementById('hp'),phaseEl=document.getElementById('phase'),crysEl=document.getElementById('crys'),scoreEl=document.getElementById('score'),barEl=document.getElementById('barFill'),bannerEl=document.getElementById('banner');
+var lastHp=3;
+
+function initWeather(){
+ rain=[];for(var i=0;i<90;i++)rain.push({x:Math.random()*W,y:Math.random()*H,l:10+Math.random()*16,s:500+Math.random()*400});
+ streaks=[];for(var j=0;j<18;j++)streaks.push({x:Math.random()*W,y:Math.random()*H,len:40+Math.random()*90});
+}
+function reset(){
+ dist=0;crystals=0;score=0;mult=1;noHit=0;time=0;shake=0;flash=0;
+ P.y=H*0.5;P.vy=0;P.hp=3;P.inv=0;P.glide=false;
+ ents=[];bolts=[];rocks=[];parts=[];
+ spawnX=W+120;phase=0;prevPhase=0;grandDone=false;gust=0;gustT=0;gustCd=6;
+ banner('Край бури',2.2);
+ initWeather();
+}
+function banner(txt,t){bannerEl.textContent=txt;bannerEl.style.opacity=1;bannerT=t;}
+
+function spawnBolt(wx){bolts.push({wx:wx,t:0,warn:0.85,struck:false,strike:0});}
+function spawnChunk(){
+ var wx=spawnX,ph=phaseOf(wx),i,n,base,gapY,gapH;
+ if(!grandDone&&wx>=7500){ents.push({t:'c',wx:7500,y:H*0.5,v:200,g:1});grandDone=true;}
+ if(ph===0){
+  n=5;base=H*(0.3+Math.random()*0.4);
+  for(i=0;i<n;i++)ents.push({t:'c',wx:wx+i*80,y:base+Math.sin(i*0.9)*60,v:10});
+  spawnX+=n*80+130;
+ }else if(ph===1){
+  if(Math.random()<0.75){
+   n=4;base=H*(0.25+Math.random()*0.5);
+   for(i=0;i<n;i++)ents.push({t:'c',wx:wx+i*70,y:base+Math.cos(i)*40,v:10});
+   spawnX+=n*70+150;
+  }else{spawnBolt(wx);spawnX+=260;}
+ }else if(ph===2){
+  gapH=Math.max(150,H*0.34);gapY=H*(0.32+Math.random()*0.36);
+  rocks.push({wx:wx,gapY:gapY,gapH:gapH,w:70});
+  for(i=0;i<3;i++)ents.push({t:'c',wx:wx+20+i*60,y:gapY,v:10});
+  spawnX+=70+250;
+  if(Math.random()<0.65){spawnBolt(spawnX);spawnX+=230;}
+ }else if(ph===3){
+  if(Math.random()<0.7){spawnBolt(wx);spawnX+=210;}
+  else{n=5;base=H*0.5;for(i=0;i<n;i++)ents.push({t:'c',wx:wx+i*60,y:base+Math.sin(i*1.3)*100,v:50});spawnX+=n*60+110;}
+ }else{
+  n=6;
+  for(i=0;i<n;i++)ents.push({t:'c',wx:wx+i*70,y:H*0.78-i*(H*0.56/(n-1)),v:10});
+  spawnX+=n*70+140;
+ }
+}
+function fillAhead(){while(spawnX<dist+W+700&&spawnX<TOTAL+800)spawnChunk();}
+
+function hit(){
+ if(P.inv>0||mode!=='play')return;
+ P.hp--;P.inv=1.6;mult=1;noHit=0;shake=0.5;flash=0.4;
+ for(var i=0;i<14;i++)parts.push({x:P.x,y:P.y,vx:(Math.random()-0.5)*300,vy:(Math.random()-0.5)*300,l:0.6,c:'#ff6b86'});
+ if(P.hp<=0){P.hp=0;endGame(false);}
+}
+function collect(e){
+ crystals++;score+=e.v*mult;
+ for(var i=0;i<(e.g?22:9);i++)parts.push({x:e.sx,y:e.y,vx:(Math.random()-0.5)*220,vy:(Math.random()-0.5)*220,l:0.5,c:e.g?'#ffd76a':'#7ef0ff'});
+ if(e.g)banner('Грандиозный кристалл!',1.8);
+}
+function endGame(win){
+ mode=win?'win':'dead';holding=false;P.glide=false;
+ if(score>best){best=score;try{localStorage.setItem('serdcegrozy_best',String(best));}catch(e){}}
+ statsEl.innerHTML=win
+  ?'Кристаллов: '+crystals+' · Очки: '+score+'<br>Рекорд: '+best
+  :'Кристаллов: '+crystals+' · Очки: '+score+'<br>Рекорд: '+best;
+ goBtn.textContent=win?'Лететь снова':'Подняться снова';
+ ov.classList.remove('hidden');
+}
+function start(){reset();mode='play';ov.classList.add('hidden');}
+goBtn.addEventListener('click',start);
+
+function flap(){if(mode!=='play')return;P.vy=-340;P.glide=false;}
+window.addEventListener('pointerdown',function(e){
+ if(mode!=='play')return;holding=true;flap();e.preventDefault();
+},{passive:false});
+window.addEventListener('pointerup',function(){holding=false;P.glide=false;});
+window.addEventListener('pointercancel',function(){holding=false;P.glide=false;});
+window.addEventListener('keydown',function(e){
+ if(e.code==='Space'||e.code==='ArrowUp'){
+  e.preventDefault();
+  if(mode==='play'){if(!holding){holding=true;flap();}}
+  else start();
+ }
+});
+window.addEventListener('keyup',function(e){if(e.code==='Space'||e.code==='ArrowUp'){holding=false;P.glide=false;}});
+
+function windNow(){
+ var w=Math.sin(time*0.6)*(phase>=1?36:14);
+ if(phase===1)w+=Math.sin(time*1.7)*30;
+ if(phase===2)w+=Math.sin(time*2.3)*42;
+ if(phase===3)w+=Math.sin(time*3.1)*58;
+ if(phase===4)w=-26;
+ return w+gust;
+}
+function update(dt){
+ time+=dt;
+ if(mode!=='play')return;
+ var i,e,b,r,sx,ph=phaseOf(dist);
+ if(ph!==phase){prevPhase=phase;phase=ph;banner(PH[ph].name,2.2);}
+ dist+=PH[phase].speed*dt;
+ if(dist>=TOTAL){dist=TOTAL;endGame(true);return;}
+ noHit+=dt;mult=Math.min(5,1+Math.floor(noHit/8));
+ // wind gusts in act I
+ if(phase===1){
+  gustCd-=dt;
+  if(gustT>0){gustT-=dt;if(gustT<=0)gust=0;}
+  else if(gustCd<=0){gustT=1.5;gustDir*=-1;gust=150*gustDir;gustCd=6+Math.random()*3;banner(gustDir>0?'Порыв ветра вверх':'Порыв ветра вниз',1.2);}
+ }
+ P.glide=holding;
+ var g=P.glide?430:950;
+ P.vy+=(g+windNow()*1.3)*dt;
+ if(P.vy>560)P.vy=560;
+ P.y+=P.vy*dt;
+ if(P.y<34){P.y=34;P.vy=40;}
+ if(P.y>H-42){P.y=H-42;P.vy=-240;hit();}
+ if(P.inv>0)P.inv-=dt;
+ fillAhead();
+ // crystals
+ for(i=ents.length-1;i>=0;i--){
+  e=ents[i];e.sx=e.wx-dist;
+  if(e.sx<-80){ents.splice(i,1);continue;}
+  if(Math.abs(e.sx-P.x)<32&&Math.abs(e.y-P.y)<34){collect(e);ents.splice(i,1);}
+ }
+ // bolts
+ for(i=bolts.length-1;i>=0;i--){
+  b=bolts[i];b.t+=dt;sx=b.wx-dist;
+  if(sx<-120){bolts.splice(i,1);continue;}
+  if(!b.struck&&b.t>b.warn){
+   b.struck=true;b.strike=0.16;shake=Math.max(shake,0.35);
+   if(Math.abs(sx-P.x)<46)hit();
+  }
+  if(b.struck){b.strike-=dt;if(b.strike<=0&&b.t>b.warn+0.2)bolts.splice(i,1);}
+ }
+ // rocks
+ for(i=0;i<rocks.length;i++){
+  r=rocks[i];sx=r.wx-dist;
+  if(sx>W+100||sx<-160)continue;
+  var topB=r.gapY-r.gapH/2,botT=r.gapY+r.gapH/2;
+  if(P.x+22>sx&&P.x-22<sx+r.w&&(P.y-20<topB||P.y+20>botT)){hit();P.vy=-160;}
+ }
+ // particles
+ for(i=parts.length-1;i>=0;i--){
+  s=parts[i];s.l-=dt;if(s.l<=0){parts.splice(i,1);continue;}
+  s.x+=s.vx*dt;s.y+=s.vy*dt;s.vy+=300*dt;
+ }
+ if(shake>0)shake-=dt;if(flash>0)flash-=dt;
+ if(bannerT>0){bannerT-=dt;if(bannerT<=0)bannerEl.style.opacity=0;}
+ // weather
+ for(i=0;i<rain.length;i++){
+  s=rain[i];s.x-=s.s*0.35*dt;s.y+=s.s*dt;
+  if(s.y>H){s.y=-20;s.x=Math.random()*(W+200);}
+  if(s.x<-30)s.x=W+20;
+ }
+ var wind=windNow();
+ for(i=0;i<streaks.length;i++){
+  s=streaks[i];s.x-=(PH[phase].speed*0.8+wind*1.4)*dt;
+  if(s.x<-s.len){s.x=W+Math.random()*120;s.y=Math.random()*H;}
+ }
+}
+
+function drawDragon(x,y,rot,alive){
+ ctx.save();ctx.translate(x,y);ctx.rotate(rot);
+ ctx.strokeStyle='#2b57c9';ctx.lineWidth=9;ctx.lineCap='round';
+ ctx.beginPath();ctx.moveTo(-16,4);ctx.quadraticCurveTo(-46,10+Math.sin(time*6)*6,-66,-6);ctx.stroke();
+ var bg=ctx.createLinearGradient(0,-18,0,18);bg.addColorStop(0,'#5b8bf0');bg.addColorStop(1,'#1c3fa8');
+ ctx.fillStyle=bg;
+ ctx.beginPath();ctx.ellipse(0,0,30,15,0,0,Math.PI*2);ctx.fill();
+ ctx.beginPath();ctx.moveTo(16,-6);ctx.quadraticCurveTo(36,-18,44,-24);ctx.lineTo(38,-4);ctx.quadraticCurveTo(28,4,14,4);ctx.closePath();ctx.fill();
+ ctx.beginPath();ctx.ellipse(50,-22,13,7,-0.3,0,Math.PI*2);ctx.fill();
+ ctx.strokeStyle='#e8ecff';ctx.lineWidth=4;
+ ctx.beginPath();ctx.moveTo(42,-30);ctx.quadraticCurveTo(38,-44,28,-48);ctx.stroke();
+ ctx.beginPath();ctx.moveTo(35,-32);ctx.quadraticCurveTo(29,-46,19,-50);ctx.stroke();
+ ctx.fillStyle=alive?'#ffd76a':'#5b6288';
+ ctx.beginPath();ctx.arc(46,-26,3.2,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#8a5a2b';ctx.beginPath();ctx.ellipse(-2,-7,13,7,0,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#5e3c1c';ctx.fillRect(-15,-5,28,3);
+ var f=Math.sin(time*(P.glide?6:14));
+ ctx.save();ctx.translate(0,-6);ctx.rotate(-0.45+f*(P.glide?0.18:0.45));
+ ctx.fillStyle='rgba(126,168,255,0.92)';
+ ctx.beginPath();ctx.moveTo(2,2);ctx.quadraticCurveTo(-18,-42-18*f,-58,-32-10*f);ctx.quadraticCurveTo(-28,-4,2,12);ctx.closePath();ctx.fill();
+ ctx.restore();
+ ctx.restore();
+}
+function drawCrystal(e){
+ var s=e.sx,y=e.y,pulse=1+Math.sin(time*4+e.wx)*0.12;
+ ctx.save();ctx.translate(s,y);ctx.scale(pulse,pulse);ctx.rotate(Math.sin(time*1.5+e.wx*0.01)*0.3);
+ ctx.shadowBlur=e.g?26:14;ctx.shadowColor=e.g?'#ffd76a':'#7ef0ff';
+ ctx.fillStyle=e.g?'#ffe9a8':'#aef6ff';
+ var r=e.g?18:10;
+ ctx.beginPath();ctx.moveTo(0,-r);ctx.lineTo(r*0.7,0);ctx.lineTo(0,r);ctx.lineTo(-r*0.7,0);ctx.closePath();ctx.fill();
+ ctx.shadowBlur=0;
+ ctx.fillStyle='rgba(255,255,255,0.85)';
+ ctx.beginPath();ctx.moveTo(0,-r*0.7);ctx.lineTo(r*0.25,-0.1*r);ctx.lineTo(0,r*0.2);ctx.lineTo(-r*0.25,-0.1*r);ctx.closePath();ctx.fill();
+ ctx.restore();
+}
+function drawBolt(b){
+ var sx=b.wx-dist,i,x,y,seed=b.wx;
+ if(!b.struck){
+  var a=(Math.sin(time*26)+1)/2;
+  ctx.fillStyle='rgba(255,107,134,'+(0.10+a*0.14)+')';
+  ctx.fillRect(sx-38,0,76,H);
+  ctx.strokeStyle='rgba(255,107,134,'+(0.35+a*0.4)+')';ctx.lineWidth=2;
+  ctx.setLineDash([10,10]);ctx.beginPath();ctx.moveTo(sx,0);ctx.lineTo(sx,H);ctx.stroke();ctx.setLineDash([]);
+  return;
+ }
+ ctx.save();ctx.shadowBlur=22;ctx.shadowColor='#cfe4ff';ctx.strokeStyle='#ffffff';ctx.lineWidth=3.5;
+ ctx.beginPath();x=sx;y=-10;ctx.moveTo(x,y);
+ while(y<H){y+=26+((seed=Math.sin(seed*12.9898)*43758.5453)%1+1)%1*22;x=sx+((((Math.sin(seed)*10000)%1)+1)%1-0.5)*56;ctx.lineTo(x,y);}
+ ctx.stroke();ctx.restore();
+}
+function drawRock(r){
+ var sx=r.wx-dist,w=r.w,topB=r.gapY-r.gapH/2,botT=r.gapY+r.gapH/2;
+ if(sx>W+120||sx<-140)return;
+ var grd=ctx.createLinearGradient(sx,0,sx+w,0);grd.addColorStop(0,'#111634');grd.addColorStop(1,'#1d2450');
+ ctx.fillStyle=grd;
+ ctx.beginPath();ctx.moveTo(sx,0);ctx.lineTo(sx+w,0);ctx.lineTo(sx+w-14,topB-16);ctx.lineTo(sx+w/2,topB);ctx.lineTo(sx+12,topB-14);ctx.closePath();ctx.fill();
+ ctx.beginPath();ctx.moveTo(sx,H);ctx.lineTo(sx+w,H);ctx.lineTo(sx+w-12,botT+16);ctx.lineTo(sx+w/2,botT);ctx.lineTo(sx+14,botT+14);ctx.closePath();ctx.fill();
+ ctx.fillStyle='rgba(126,240,255,0.25)';
+ ctx.fillRect(sx+w/2-2,topB,4,6);ctx.fillRect(sx+w/2-2,botT-6,4,6);
+}
+function drawClouds(){
+ var i,x,y,off=dist*0.16;
+ ctx.fillStyle='rgba(38,47,110,0.55)';
+ for(i=0;i<7;i++){
+  x=((i*340-off)%(W+420)+W+420)%(W+420)-210;
+  y=H*(0.12+((i*37)%5)*0.16);
+  ctx.beginPath();ctx.ellipse(x,y,90,34,0,0,Math.PI*2);ctx.ellipse(x+60,y+14,64,26,0,0,Math.PI*2);ctx.ellipse(x-56,y+12,58,24,0,0,Math.PI*2);ctx.fill();
+ }
+ ctx.fillStyle='rgba(16,21,58,0.75)';
+ off=dist*0.34;
+ for(i=0;i<6;i++){
+  x=((i*430-off)%(W+520)+W+520)%(W+520)-260;
+  y=H*(0.72+((i*29)%4)*0.07);
+  ctx.beginPath();ctx.ellipse(x,y,120,42,0,0,Math.PI*2);ctx.ellipse(x+80,y+18,80,30,0,0,Math.PI*2);ctx.fill();
+ }
+}
+function render(){
+ var ph=phase,p=Math.min(1,(dist-phaseStart(ph))/600),pp=phase===0?0:ph-1;
+ var top=mixColor(PH[pp].top,PH[ph].top,p),bot=mixColor(PH[pp].bot,PH[ph].bot,p);
+ var sky=ctx.createLinearGradient(0,0,0,H);sky.addColorStop(0,top);sky.addColorStop(1,bot);
+ ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+ ctx.save();
+ if(shake>0)ctx.translate((Math.random()-0.5)*shake*22,(Math.random()-0.5)*shake*22);
+ drawClouds();
+ var i,s,w=windNow();
+ // wind streaks
+ ctx.strokeStyle='rgba(207,216,255,0.22)';ctx.lineWidth=1.5;
+ for(i=0;i<streaks.length;i++){s=streaks[i];ctx.beginPath();ctx.moveTo(s.x,s.y);ctx.lineTo(s.x+s.len,s.y+w*0.05);ctx.stroke();}
+ // rain
+ ctx.strokeStyle='rgba(160,190,255,0.30)';ctx.lineWidth=1;
+ ctx.beginPath();
+ for(i=0;i<rain.length;i++){s=rain[i];ctx.moveTo(s.x,s.y);ctx.lineTo(s.x-4,s.y+s.l);}
+ ctx.stroke();
+ // rocks
+ for(i=0;i<rocks.length;i++)drawRock(rocks[i]);
+ // crystals
+ for(i=0;i<ents.length;i++){if(ents[i].sx===undefined)ents[i].sx=ents[i].wx-dist;drawCrystal(ents[i]);}
+ // bolts
+ for(i=0;i<bolts.length;i++)drawBolt(bolts[i]);
+ // particles
+ for(i=0;i<parts.length;i++){s=parts[i];ctx.globalAlpha=Math.max(0,s.l*2);ctx.fillStyle=s.c;ctx.fillRect(s.x-2,s.y-2,4,4);ctx.globalAlpha=1;}
+ // dragon
+ var dy=(mode==='play')?P.y:H*0.52,rot=mode==='play'?Math.max(-0.5,Math.min(0.6,P.vy/700)):Math.sin(time*1.5)*0.06;
+ if(mode!=='play')dy+=Math.sin(time*1.6)*10;
+ if(!(P.inv>0&&Math.floor(time*14)%2===0))drawDragon(mode==='play'?P.x:W*0.32,dy,rot,mode!=='dead');
+ ctx.restore();
+ if(flash>0){ctx.fillStyle='rgba(255,255,255,'+(flash*0.7)+')';ctx.fillRect(0,0,W,H);}
+ if(mode==='play'){
+  hpEl.textContent=new Array(P.hp+1).join('♥')+new Array(3-P.hp+1).join('·');
+  phaseEl.textContent=PH[phase].name;
+  crysEl.textContent='◆ '+crystals;
+  scoreEl.textContent=score+(mult>1?' ×'+mult:'');
+  barEl.style.width=(dist/TOTAL*100).toFixed(1)+'%';
+ }
+}
+var last=performance.now();
+function loop(now){
+ var dt=Math.min(0.05,(now-last)/1000);last=now;
+ update(dt);render();
+ requestAnimationFrame(loop);
+}
+reset();mode='menu';statsEl.textContent=best?('Рекорд: '+best):'';ov.classList.remove('hidden');
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
